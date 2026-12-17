@@ -37,7 +37,18 @@ export interface GameEvent {
   status?: 'pending' | 'dead' | 'miss';
 }
 
+// 공용 보드 및 모든 플레이어에게 안전하게 공개되는 진행 로그 항목
+export interface PublicLogEntry {
+  id: string;
+  dayNumber: number;
+  phase: GamePhase;
+  type: 'phase' | 'death' | 'nomination' | 'vote' | 'execution' | 'slayer' | 'victory';
+  message: string;
+  timestamp: number;
+}
+
 export interface PublicRoomState {
+  stUid?: string;
   status: GamePhase;
   winner?: 'good' | 'evil';
   winReason?: string;
@@ -52,6 +63,8 @@ export interface PublicRoomState {
   usedNominators?: string[]; 
   usedTargets?: string[];
   nominationHistory?: NominationRecord[]; // 오늘 진행된 투표 기록
+  publicLogs?: PublicLogEntry[]; // 실시간 공개 진행 로그 (비공개 정보 절대 미포함)
+  hasSlayerShotFired?: boolean;
 }
 
 export interface SecretPlayer {

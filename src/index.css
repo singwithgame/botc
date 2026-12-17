@@ -41,3 +41,28 @@ body {
 ::-webkit-scrollbar-thumb:hover {
   background: var(--color-muted-foreground); 
 }
+
+/* 공용 보드 16:9 랜드스케이프 고정 무대 (스크롤 없이 모든 화면 비율에 맞춤) */
+.public-board-viewport {
+  inline-size: 100dvw;
+  block-size: 100dvh;
+  overflow: clip;
+  display: grid;
+  place-items: center;
+  padding: clamp(0.5rem, 1.2dvh, 1rem);
+  background-color: var(--color-background);
+}
+
+.public-board-stage {
+  aspect-ratio: 16 / 9;
+  inline-size: min(100%, calc((100dvh - clamp(1rem, 2.4dvh, 2rem)) * 16 / 9));
+  max-block-size: calc(100dvh - clamp(1rem, 2.4dvh, 2rem));
+  container: board-stage / size;
+  overflow: clip;
+}
+
+.board-scroll-region {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}

@@ -1,12 +1,13 @@
 import { Button } from '../ui/button';
+import type { Nomination, PublicRoomState, SecretPlayer } from '../../types/game';
 
 interface VoteControlsProps {
   isST: boolean;
   userUid: string;
-  roomState: any;
-  currentNomination: any;
+  roomState: PublicRoomState;
+  currentNomination: Nomination;
   voters: Record<string, boolean>;
-  playerSecret: any;
+  playerSecret: SecretPlayer | null;
   handleVote: (vote: boolean) => void;
   endVoting: () => void;
   handleCancelNomination: () => void;

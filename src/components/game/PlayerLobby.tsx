@@ -1,15 +1,14 @@
 import { useState } from 'react';
 import { useGameStore } from '../../store/gameStore';
-import { useGameData } from '../../hooks/useFirebaseSync';
 import { database } from '../../lib/firebase';
 import { ref, update, get } from 'firebase/database';
 import { useAuth } from '../../hooks/useAuth';
 import { Button } from '../ui/button';
+import { PublicBoardLauncher } from './shared/PublicBoardLauncher';
 
 export function PlayerLobby() {
   const { user } = useAuth();
   const { roomId, setRoomId, setRole, roomState } = useGameStore();
-  useGameData(roomId); // Sync data if roomId exists
 
   const [inputCode, setInputCode] = useState('');
   const [inputName, setInputName] = useState('');
@@ -42,14 +41,20 @@ export function PlayerLobby() {
          return;
       }
 
-      // Join room (or update heartbeat)
-      await update(ref(database, `public/rooms/${inputCode}/players/${user.uid}`), {
-        uid: user.uid,
-        name: inputName,
-        isDead: players[user.uid]?.isDead ?? false,
-        hasGhostVote: players[user.uid]?.hasGhostVote ?? false,
-        seatIndex: players[user.uid]?.seatIndex ?? -1,
-      });
+      // 최초 입장 시에만 초기 공개 상태 생성, 재입장 시에는 닉네임만 안전하게 갱신
+      if (isAlreadyInRoom) {
+        await update(ref(database, `public/rooms/${inputCode}/players/${user.uid}`), {
+          name: inputName,
+        });
+      } else {
+        await update(ref(database, `public/rooms/${inputCode}/players/${user.uid}`), {
+          uid: user.uid,
+          name: inputName,
+          isDead: false,
+          hasGhostVote: false,
+          seatIndex: -1,
+        });
+      }
 
       // KEY FIX: Set role first then roomId to trigger correct rendering in App.tsx
       setRole('player');
@@ -123,6 +128,9 @@ export function PlayerLobby() {
           방 코드: {roomId}
         </div>
       </div>
+
+      {/* 대기실에서도 필요 시 공용 보드를 새 창으로 실행 가능 (선택 사항) */}
+      <PublicBoardLauncher roomId={roomId} variant="card" />
       
       {roomState?.status === 'setup' && (
         <div className="text-amber-400 animate-pulse font-medium bg-amber-400/10 px-4 py-2 rounded-full border border-amber-400/20">

@@ -1,5 +1,5 @@
 import { useGameStore } from '../../store/gameStore';
-import { usePlayerSecretData } from '../../hooks/useFirebaseSync';
+import { usePlayerSecretData, useSecretData } from '../../hooks/useFirebaseSync';
 import { database } from '../../lib/firebase';
 import { ref, update } from 'firebase/database';
 import { useAuth } from '../../hooks/useAuth';
@@ -14,7 +14,9 @@ import { PlayerRecords } from './shared/PlayerRecords';
 export function NightPhase({ isST }: { isST: boolean }) {
   const { user } = useAuth();
   const { roomId, roomState } = useGameStore();
-  const { playerSecret } = usePlayerSecretData(roomId, user?.uid || null);
+  const { playerSecret } = usePlayerSecretData(roomId, isST ? null : user?.uid || null);
+  const isSpy = !isST && playerSecret?.character === 'spy';
+  const { secretState } = useSecretData(roomId, isSpy);
   const [targetUid, setTargetUid] = useState<string | null>(null);
   const [target2Uid, setTarget2Uid] = useState<string | null>(null);
   const [isConfirmed, setIsConfirmed] = useState(false);
@@ -24,7 +26,7 @@ export function NightPhase({ isST }: { isST: boolean }) {
   const myRole = playerSecret?.fakeCharacter || playerSecret?.character;
 
   const handleConfirmAction = async () => {
-    const updates: Record<string, any> = {};
+    const updates: Record<string, unknown> = {};
     updates[`secret/rooms/${roomId}/nightActions/${user.uid}`] = {
       targetUid,
       target2Uid,
@@ -78,7 +80,7 @@ export function NightPhase({ isST }: { isST: boolean }) {
         />
       )}
       {/* 2. 마을 광장 (Town Square) */}
-      <TownSquare />
+      <TownSquare secretState={secretState} playerSecret={playerSecret} />
 
       {/* 3. 밤 단계 Action Selection UI */}
       <div className="bg-card p-6 sm:p-8 rounded-[3rem] border border-border backdrop-blur shadow-card text-center space-y-6 sm:space-y-8 relative overflow-hidden">

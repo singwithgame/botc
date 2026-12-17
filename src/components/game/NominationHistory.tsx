@@ -1,5 +1,7 @@
+import type { NominationRecord } from '../../types/game';
+
 interface NominationHistoryProps {
-  nominationHistory: any[] | undefined;
+  nominationHistory: NominationRecord[] | undefined;
   majorityNeeded: number;
 }
 

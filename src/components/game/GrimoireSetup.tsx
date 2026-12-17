@@ -1,34 +1,12 @@
-import { useState, useEffect } from 'react';
+import { useState, useMemo } from 'react';
 import { useGameStore } from '../../store/gameStore';
-import { useSecretData, useGameData } from '../../hooks/useFirebaseSync';
-import type { RoleType, Alignment } from '../../types/character';
+import { updatePublicRoom, updateSecretRoom } from '../../hooks/useFirebaseSync';
+import type { RoleType } from '../../types/character';
 import type { SecretPlayer } from '../../types/game';
+import { TROUBLE_BREWING_ROLES } from '../../constants/roles';
 import { Button } from '../ui/button';
-
-const TROUBLE_BREWING_ROLES: { id: RoleType; name: string; align: Alignment; type: string }[] = [
-  { id: 'washerwoman', name: '세탁부', align: 'good', type: 'townsfolk' },
-  { id: 'librarian', name: '사서', align: 'good', type: 'townsfolk' },
-  { id: 'investigator', name: '조사관', align: 'good', type: 'townsfolk' },
-  { id: 'chef', name: '요리사', align: 'good', type: 'townsfolk' },
-  { id: 'empath', name: '공감자', align: 'good', type: 'townsfolk' },
-  { id: 'fortune_teller', name: '점쟁이', align: 'good', type: 'townsfolk' },
-  { id: 'undertaker', name: '장의사', align: 'good', type: 'townsfolk' },
-  { id: 'monk', name: '수도승', align: 'good', type: 'townsfolk' },
-  { id: 'ravenkeeper', name: '까마귀사육사', align: 'good', type: 'townsfolk' },
-  { id: 'virgin', name: '처녀', align: 'good', type: 'townsfolk' },
-  { id: 'slayer', name: '슬레이어', align: 'good', type: 'townsfolk' },
-  { id: 'soldier', name: '군인', align: 'good', type: 'townsfolk' },
-  { id: 'mayor', name: '시장', align: 'good', type: 'townsfolk' },
-  { id: 'butler', name: '집사', align: 'good', type: 'outsider' },
-  { id: 'drunk', name: '주정뱅이', align: 'good', type: 'outsider' },
-  { id: 'recluse', name: '은둔자', align: 'good', type: 'outsider' },
-  { id: 'saint', name: '성자', align: 'good', type: 'outsider' },
-  { id: 'poisoner', name: '독술사', align: 'evil', type: 'minion' },
-  { id: 'spy', name: '스파이', align: 'evil', type: 'minion' },
-  { id: 'scarlet_woman', name: '핏빛 후계자', align: 'evil', type: 'minion' },
-  { id: 'baron', name: '남작', align: 'evil', type: 'minion' },
-  { id: 'imp', name: '임프', align: 'evil', type: 'demon' },
-];
+import { appendPublicLog } from '../../lib/publicLog';
+import { PublicBoardLauncher } from './shared/PublicBoardLauncher';
 
 const GET_BASE_PROPORTIONS = (count: number) => {
   if (count === 5) return { townsfolk: 3, outsider: 0, minion: 1, demon: 1 };
@@ -41,43 +19,45 @@ const GET_BASE_PROPORTIONS = (count: number) => {
 
 export function GrimoireSetup() {
   const { roomId, roomState } = useGameStore();
-  const { updateSecretState } = useSecretData(roomId, true);
-  const { updatePublicState } = useGameData(roomId);
 
-  const [orderedPlayers, setOrderedPlayers] = useState<{ uid: string; name: string }[]>([]);
+  const [customOrder, setCustomOrder] = useState<{ uid: string; name: string }[] | null>(null);
   const [assignedRoles, setAssignedRoles] = useState<Record<string, RoleType>>({});
-  const [redHerringUid, setRedHerringUid] = useState<string>("");
+  const [manualRedHerringUid, setManualRedHerringUid] = useState<string>('');
   const [loading, setLoading] = useState(false);
 
-  useEffect(() => {
-    if (roomState?.players && orderedPlayers.length === 0) {
-      setOrderedPlayers(Object.values(roomState.players).map(p => ({ uid: p.uid, name: p.name })));
-    }
-  }, [roomState?.players, orderedPlayers.length]);
+  const roomPlayers = roomState?.players;
+  const orderedPlayers = useMemo(() => {
+    if (customOrder && customOrder.length > 0) return customOrder;
+    if (!roomPlayers) return [];
+    return Object.values(roomPlayers).map((p) => ({ uid: p.uid, name: p.name }));
+  }, [customOrder, roomPlayers]);
 
-  useEffect(() => {
-    const hasFortuneTeller = Object.values(assignedRoles).includes('fortune_teller');
-    if (hasFortuneTeller) {
-      if (!redHerringUid || assignedRoles[redHerringUid] === 'imp') {
-        const nonDemons = orderedPlayers.filter(p => assignedRoles[p.uid] !== 'imp');
-        const randomRedHerring = nonDemons[Math.floor(Math.random() * nonDemons.length)]?.uid;
-        if (randomRedHerring) setRedHerringUid(randomRedHerring);
-      }
-    } else {
-      setRedHerringUid("");
+  const hasFortuneTeller = Object.values(assignedRoles).includes('fortune_teller');
+
+  // 점쟁이가 있을 때 환각 대상(악마 제외) 자동 선택 또는 수동 지정 유지
+  const redHerringUid = useMemo(() => {
+    if (!hasFortuneTeller) return '';
+    if (
+      manualRedHerringUid &&
+      assignedRoles[manualRedHerringUid] !== 'imp' &&
+      orderedPlayers.some((p) => p.uid === manualRedHerringUid)
+    ) {
+      return manualRedHerringUid;
     }
-  }, [assignedRoles, orderedPlayers, redHerringUid]);
+    const nonDemons = orderedPlayers.filter((p) => assignedRoles[p.uid] !== 'imp');
+    return nonDemons[0]?.uid || '';
+  }, [hasFortuneTeller, manualRedHerringUid, assignedRoles, orderedPlayers]);
 
   const movePlayer = (index: number, direction: -1 | 1) => {
     const newIndex = index + direction;
     if (newIndex < 0 || newIndex >= orderedPlayers.length) return;
     const newArr = [...orderedPlayers];
     [newArr[index], newArr[newIndex]] = [newArr[newIndex], newArr[index]];
-    setOrderedPlayers(newArr);
+    setCustomOrder(newArr);
   };
 
   const handleRandomSeats = () => {
-    setOrderedPlayers([...orderedPlayers].sort(() => Math.random() - 0.5));
+    setCustomOrder([...orderedPlayers].sort(() => Math.random() - 0.5));
   };
 
   // BARON LOGIC included in proportions
@@ -164,11 +144,11 @@ export function GrimoireSetup() {
           bluffs: [],
           // Mark as Red Herring if selected
           isRedHerring: p.uid === finalRedHerringUid
-        } as any;
+        };
       });
 
       const demonBluffs = townsfolkRoles
-        .filter(r => !selectedRoles.includes(r.id) && !Object.values(newSecretPlayers).some(sp => (sp as any).fakeCharacter === r.id))
+        .filter(r => !selectedRoles.includes(r.id) && !Object.values(newSecretPlayers).some(sp => sp.fakeCharacter === r.id))
         .sort(() => Math.random() - 0.5)
         .slice(0, 3)
         .map(r => r.id);
@@ -195,26 +175,32 @@ export function GrimoireSetup() {
       }).length;
       const initialAliveEvil = orderedPlayers.length - initialAliveGood;
 
-      await updateSecretState({ 
+      await updateSecretRoom(roomId, { 
         players: newSecretPlayers,
         evilInfo: demonUid ? { demonUid, minionUids, bluffs: demonBluffs } : null,
         dayLogs: {
           1: { nominations: [], executedUid: null, abilityLogs: [], aliveGood: initialAliveGood, aliveEvil: initialAliveEvil, nightDeaths: [] }
         }
-      } as any);
+      });
 
       const newPublicPlayers = { ...roomState.players };
       orderedPlayers.forEach((p, index) => {
         if (newPublicPlayers[p.uid]) newPublicPlayers[p.uid].seatIndex = index;
       });
 
-      await updatePublicState({
+      await updatePublicRoom(roomId, {
         players: newPublicPlayers,
         status: 'night',
         dayNumber: 1,
         highestVotes: 0,
         executionTargetUid: null,
-        events: {}
+        events: {},
+        publicLogs: appendPublicLog([], {
+          dayNumber: 1,
+          phase: 'night',
+          type: 'phase',
+          message: '게임이 시작되었습니다. 1일차 밤이 깊어집니다.',
+        }),
       });
     } catch (err) {
       console.error(err);
@@ -225,7 +211,6 @@ export function GrimoireSetup() {
 
   const props = getProportions();
   const allAssigned = orderedPlayers.length > 0 && orderedPlayers.every(p => assignedRoles[p.uid]);
-  const hasFortuneTeller = Object.values(assignedRoles).includes('fortune_teller');
 
   const radius = 120;
   const getPosition = (index: number, total: number) => {
@@ -236,10 +221,15 @@ export function GrimoireSetup() {
   return (
     <div className="flex flex-col gap-6 w-full max-w-xl animate-fade-in pb-10">
       <div className="bg-card p-6 rounded-xl border border-border backdrop-blur shadow-card">
-        <div className="flex justify-between items-start mb-6 border-b border-border pb-4">
+        <div className="flex flex-wrap justify-between items-start gap-3 mb-6 border-b border-border pb-4">
           <div>
             <h2 className="text-xl font-bold text-primary font-serif uppercase tracking-tight">Grimoire Design</h2>
             <p className="text-xs text-muted-foreground font-mono mt-1">Sess: {roomId} | Count: {orderedPlayers.length}</p>
+            {roomId && (
+              <div className="mt-2">
+                <PublicBoardLauncher roomId={roomId} variant="compact" />
+              </div>
+            )}
           </div>
           <div className="text-right">
             <p className="text-xs text-muted-foreground uppercase tracking-widest mb-1 font-black">Target Ratio</p>
@@ -261,7 +251,7 @@ export function GrimoireSetup() {
             return (
               <div key={p.uid} style={pos} className="absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center">
                 <div 
-                  onClick={() => hasFortuneTeller && setRedHerringUid(p.uid)}
+                  onClick={() => hasFortuneTeller && setManualRedHerringUid(p.uid)}
                   className={`w-12 h-12 rounded-full border-2 flex items-center justify-center text-xs font-black transition-all shadow-lg overflow-hidden cursor-pointer
                   ${roleDef?.align === 'good' ? 'border-primary bg-sky-950/80 text-primary' : 
                     roleDef?.align === 'evil' ? 'border-rose-500 bg-rose-950/80 text-rose-400' : 

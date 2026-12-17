@@ -7,8 +7,11 @@
     },
     "history": {
       ".read": "auth != null",
-      ".write": "auth != null",
-      ".indexOn": ["timestamp"]
+      ".indexOn": ["timestamp"],
+      "$historyId": {
+        ".write": "auth != null",
+        ".validate": "!newData.exists() || newData.hasChildren(['id', 'timestamp', 'winner', 'players'])"
+      }
     },
     "public": {
       "rooms": {
@@ -17,21 +20,34 @@
           ".write": "auth != null && (!data.exists() || data.child('stUid').val() === auth.uid)",
           "players": {
             "$uid": {
-              ".write": "auth != null && $uid === auth.uid"
+              ".write": "auth != null && (root.child('public/rooms/' + $roomId + '/stUid').val() === auth.uid || ($uid === auth.uid && !data.exists() && root.child('public/rooms/' + $roomId + '/status').val() === 'lobby' && newData.child('uid').val() === auth.uid && newData.child('isDead').val() === false && newData.child('hasGhostVote').val() === false && newData.child('seatIndex').val() === -1))",
+              "name": {
+                ".write": "auth != null && ($uid === auth.uid || root.child('public/rooms/' + $roomId + '/stUid').val() === auth.uid)",
+                ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 20"
+              },
+              "hasGhostVote": {
+                ".write": "auth != null && (root.child('public/rooms/' + $roomId + '/stUid').val() === auth.uid || ($uid === auth.uid && root.child('public/rooms/' + $roomId + '/status').val() === 'voting' && data.parent().child('isDead').val() === true))",
+                ".validate": "newData.isBoolean()"
+              },
+              "isDead": {
+                ".validate": "newData.isBoolean()"
+              }
             }
           },
           "nominations": {
             "$nomId": {
               "voters": {
                 "$uid": {
-                  ".write": "auth != null && $uid === auth.uid"
+                  ".write": "auth != null && ($uid === auth.uid || root.child('public/rooms/' + $roomId + '/stUid').val() === auth.uid)",
+                  ".validate": "newData.isBoolean()"
                 }
               }
             }
           },
           "events": {
             "$eventId": {
-              ".write": "auth != null"
+              ".write": "auth != null && (root.child('public/rooms/' + $roomId + '/stUid').val() === auth.uid || (!data.exists() && newData.exists() && newData.child('actorUid').val() === auth.uid && newData.child('type').val() === 'slayer_shot' && newData.child('status').val() === 'pending' && root.child('public/rooms/' + $roomId + '/status').val() === 'day'))",
+              ".validate": "!newData.exists() || !newData.child('isFake').exists()"
             }
           }
         }
@@ -42,7 +58,6 @@
         "$roomId": {
           ".read": "auth != null && (!data.exists() || data.child('stUid').val() === auth.uid || data.child('players').child(auth.uid).child('character').val() === 'spy')",
           ".write": "auth != null && (!data.exists() || data.child('stUid').val() === auth.uid)",
-          
           "players": {
             "$uid": {
               ".read": "auth != null && $uid === auth.uid",

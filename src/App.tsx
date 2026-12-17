@@ -2,14 +2,17 @@ import { lazy, Suspense, useState, useEffect } from 'react'
 import { useAuth } from './hooks/useAuth'
 import { STLobby } from './components/game/STLobby'
 import { PlayerLobby } from './components/game/PlayerLobby'
+import { PublicBoardLauncher } from './components/game/shared/PublicBoardLauncher'
 import { useGameStore } from './store/gameStore'
 import { useGameData } from './hooks/useFirebaseSync'
 import { ref, get, onValue, update } from 'firebase/database'
 import { database } from './lib/firebase'
+import { parseBoardRoomIdFromHash } from './lib/boardUrl'
 
 // Lazy load large components
 const DayPhase = lazy(() => import('./components/game/DayPhase').then(m => ({ default: m.DayPhase })));
 const NightPhase = lazy(() => import('./components/game/NightPhase').then(m => ({ default: m.NightPhase })));
+const PublicBoard = lazy(() => import('./components/game/PublicBoard').then(m => ({ default: m.PublicBoard })));
 
 const LoadingSpinner = () => (
   <div className="flex flex-col items-center justify-center py-20 gap-4 animate-fade-in">
@@ -18,7 +21,29 @@ const LoadingSpinner = () => (
   </div>
 );
 
-function App() {
+/**
+ * 공용 보드 전용 경로(#/board/방코드) 래퍼입니다.
+ * 기존 ST/플레이어 세션(localStorage, Zustand)과 완전히 분리되어 동작합니다.
+ */
+function PublicBoardRoute({ roomId }: { roomId: string }) {
+  const { user, loading, error } = useAuth();
+
+  return (
+    <Suspense
+      fallback={
+        <div className="public-board-viewport">
+          <div className="public-board-stage bg-card rounded-2xl border border-border shadow-card flex items-center justify-center">
+            <LoadingSpinner />
+          </div>
+        </div>
+      }
+    >
+      <PublicBoard roomId={roomId} authReady={!loading && Boolean(user)} authError={error} />
+    </Suspense>
+  );
+}
+
+function MainGameApp() {
   const { user, loading, error: authError } = useAuth()
   const { roomId, roomState, role, setRole, setRoomId, setRoomState } = useGameStore()
 
@@ -55,8 +80,8 @@ function App() {
   const handleReturnToLobby = async () => {
     if (!roomId || !roomState) return;
     if (window.confirm("게임을 종료하고 현재 인원들과 함께 대기실(로비)로 돌아가시겠습니까?")) {
-      const updates: Record<string, any> = {};
-      const pubClone = JSON.parse(JSON.stringify(roomState));
+      const updates: Record<string, unknown> = {};
+      const pubClone = structuredClone(roomState);
       
       pubClone.status = 'lobby';
       pubClone.dayNumber = 1;
@@ -67,13 +92,14 @@ function App() {
       pubClone.nominations = null;
       pubClone.usedNominators = [];
       pubClone.usedTargets = [];
-      pubClone.winner = null;
-      pubClone.winReason = null;
-      pubClone.winningPlayers = null;
-      pubClone.events = null;
+      pubClone.winner = undefined;
+      pubClone.winReason = undefined;
+      pubClone.winningPlayers = undefined;
+      pubClone.events = undefined;
       pubClone.hasSlayerShotFired = false;
+      pubClone.publicLogs = [];
 
-      Object.values(pubClone.players).forEach((p: any) => {
+      Object.values(pubClone.players).forEach((p) => {
         p.isDead = false;
         p.hasGhostVote = false;
         p.seatIndex = -1;
@@ -81,7 +107,7 @@ function App() {
 
       updates[`public/rooms/${roomId}`] = pubClone;
       updates[`secret/rooms/${roomId}`] = {
-        stUid: (roomState as any).stUid || user?.uid,
+        stUid: roomState.stUid || user?.uid,
         players: {},
         nightActions: {},
         nightResults: {}
@@ -272,17 +298,41 @@ function App() {
         </div>
       )}
 
-      {/* Admin Reset Button (Nuclear Reset) */}
+      {/* Admin Floating Controls: 공용 보드 열기 & 방 전체 초기화 */}
       {role === 'st' && roomId && (
-        <button 
-          onClick={handleGlobalReset}
-          className="fixed bottom-4 right-4 bg-rose-950/40 hover:bg-rose-600 text-rose-500 hover:text-white border border-rose-500/30 px-3 py-1.5 rounded-lg text-xs font-black uppercase tracking-widest transition-all z-[100] backdrop-blur"
-        >
-          방 전체 초기화
-        </button>
+        <div className="fixed bottom-4 right-4 flex items-center gap-2 z-[100]">
+          {gameStarted && <PublicBoardLauncher roomId={roomId} variant="floating" />}
+          <button 
+            onClick={handleGlobalReset}
+            className="bg-rose-950/40 hover:bg-rose-600 text-rose-500 hover:text-white border border-rose-500/30 px-3 py-1.5 rounded-lg text-xs font-black uppercase tracking-widest transition-all backdrop-blur cursor-pointer"
+          >
+            방 전체 초기화
+          </button>
+        </div>
       )}
     </div>
   )
+}
+
+function App() {
+  const [boardRoomId, setBoardRoomId] = useState<string | null>(() =>
+    parseBoardRoomIdFromHash(window.location.hash)
+  );
+
+  // URL 해시(#/board/방코드) 변경을 실시간으로 감지합니다.
+  useEffect(() => {
+    const syncHash = () => {
+      setBoardRoomId(parseBoardRoomIdFromHash(window.location.hash));
+    };
+    window.addEventListener('hashchange', syncHash);
+    return () => window.removeEventListener('hashchange', syncHash);
+  }, []);
+
+  if (boardRoomId) {
+    return <PublicBoardRoute roomId={boardRoomId} />;
+  }
+
+  return <MainGameApp />;
 }
 
 export default App

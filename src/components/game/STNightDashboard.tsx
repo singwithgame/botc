@@ -5,9 +5,10 @@ import { ref, update } from 'firebase/database';
 import { resolveNightActions, getNightSuggestions } from '../../lib/rulesEngine';
 import { Button } from '../ui/button';
 import { getRoleName } from '../../constants/roles';
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useCallback, useMemo } from 'react';
 import { cn } from '../../lib/utils/cn';
-import { handleDemonDeath, checkWinCondition } from '../../lib/gameLogic';
+import { buildEndGamePayload, handleDemonDeath, checkWinCondition } from '../../lib/gameLogic';
+import { appendPublicLog } from '../../lib/publicLog';
 
 import { TownSquare } from './TownSquare';
 
@@ -15,79 +16,105 @@ export function STNightDashboard() {
   const roomId = useGameStore(state => state.roomId);
   const roomState = useGameStore(state => state.roomState);
   const { secretState } = useSecretData(roomId, true);
-  
+
   const [editedSuggestions, setEditedSuggestions] = useState<Record<string, string>>({});
   const [suggestionWarnings, setSuggestionWarnings] = useState<Record<string, string>>({});
-  const [pendingDeaths, setPendingDeaths] = useState<string[]>([]);
-  const [pendingPoisoned, setPendingPoisoned] = useState<string | null>(null);
-  const [mayorTargeted, setMayorTargeted] = useState<{ uid: string, isMisinformed: boolean } | null>(null);
+  // ST가 수동으로 토글한 사망자 상태 (dayNumber별로 관리해 밤 행동 수신 시 덮어쓰이지 않도록 보존)
+  const [manualDeathOverrides, setManualDeathOverrides] = useState<{
+    dayNumber: number;
+    map: Record<string, boolean>;
+  }>({ dayNumber: -1, map: {} });
 
-  useEffect(() => {
-    if (secretState?.nightResults) {
-      const results: Record<string, string> = {};
-      const warnings: Record<string, string> = {};
-      Object.entries(secretState.nightResults).forEach(([uid, res]: [string, any]) => {
-        results[uid] = res.message;
-        if (res.warning) warnings[uid] = res.warning;
-      });
-      setEditedSuggestions(prev => ({ ...results, ...prev }));
-      setSuggestionWarnings(prev => ({ ...warnings, ...prev }));
-    }
-    
-    if (roomState && secretState) {
-       const { newPublicState, newSecretState } = resolveNightActions(roomState, secretState);
-       const deaths = Object.keys(newPublicState.players).filter(uid => 
-          newPublicState.players[uid].isDead && !roomState.players[uid].isDead
-       );
-       setPendingDeaths(deaths);
-       
-       const poisonedUid = Object.keys(newSecretState.players).find(uid => newSecretState.players[uid].isPoisoned);
-       setPendingPoisoned(poisonedUid || null);
+  // 밤 행동 시뮬레이션 결과를 useMemo로 파생 계산 (effect 내 불필요한 setState 제거)
+  const nightSimulation = useMemo(() => {
+    if (!roomState || !secretState) return null;
+    const { newPublicState, newSecretState } = resolveNightActions(roomState, secretState);
+    const autoDeaths = Object.keys(newPublicState.players).filter(
+      (uid) => newPublicState.players[uid].isDead && !roomState.players[uid]?.isDead
+    );
+    const poisonedUid =
+      Object.keys(newSecretState.players).find((uid) => newSecretState.players[uid].isPoisoned) ||
+      null;
 
-       let mTargeted = null;
-       const impEntry = Object.entries(secretState.players).find(([_, p]) => p.character === 'imp' && !roomState.players[_]?.isDead);
-       if (impEntry) {
-          const impUid = impEntry[0];
-          const impAction = secretState.nightActions?.[impUid];
-          const impSecret = secretState.players[impUid];
-          if (impAction?.targetUid) {
-             const targetSecret = secretState.players[impAction.targetUid];
-             if ((targetSecret?.fakeCharacter || targetSecret?.character) === 'mayor') {
-                const isMisinformed = impSecret.isPoisoned || impSecret.isDrunk;
-                mTargeted = { uid: impAction.targetUid, isMisinformed };
-             }
-          }
-       }
-       setMayorTargeted(mTargeted);
+    let mayorTarget: { uid: string; isMisinformed: boolean } | null = null;
+    const impEntry = Object.entries(secretState.players).find(
+      ([uid, p]) => p.character === 'imp' && !roomState.players[uid]?.isDead
+    );
+    if (impEntry) {
+      const impUid = impEntry[0];
+      const impAction = secretState.nightActions?.[impUid];
+      const impSecret = newSecretState.players[impUid];
+      if (impAction?.targetUid) {
+        const targetSecret = secretState.players[impAction.targetUid];
+        if ((targetSecret?.fakeCharacter || targetSecret?.character) === 'mayor') {
+          const isMisinformed = Boolean(impSecret?.isPoisoned || impSecret?.isDrunk);
+          mayorTarget = { uid: impAction.targetUid, isMisinformed };
+        }
+      }
     }
+
+    return { autoDeaths, poisonedUid, mayorTarget };
   }, [roomState, secretState]);
 
+  const pendingPoisoned = nightSimulation?.poisonedUid ?? null;
+  const mayorTargeted = nightSimulation?.mayorTarget ?? null;
+
+  const pendingDeaths = useMemo(() => {
+    const autoSet = new Set(nightSimulation?.autoDeaths || []);
+    const activeOverrides =
+      roomState && manualDeathOverrides.dayNumber === roomState.dayNumber
+        ? manualDeathOverrides.map
+        : {};
+
+    Object.entries(activeOverrides).forEach(([uid, shouldDie]) => {
+      if (shouldDie) autoSet.add(uid);
+      else autoSet.delete(uid);
+    });
+    return Array.from(autoSet);
+  }, [nightSimulation, manualDeathOverrides, roomState]);
+
   const handleUpdateSuggestion = useCallback((uid: string, msg: string) => {
-    setEditedSuggestions(prev => ({ ...prev, [uid]: msg }));
+    setEditedSuggestions((prev) => ({ ...prev, [uid]: msg }));
   }, []);
 
   const generateAutoSuggestions = useCallback(() => {
-     if (!roomState || !secretState) return;
-     const simPubState = JSON.parse(JSON.stringify(roomState));
-     pendingDeaths.forEach(uid => {
-        if (simPubState.players[uid]) simPubState.players[uid].isDead = true;
-     });
-     const suggestions = getNightSuggestions(roomState, secretState, simPubState);
-     const newEdits: Record<string, string> = {};
-     const newWarnings: Record<string, string> = {};
-     Object.entries(suggestions).forEach(([uid, res]: [string, any]) => {
-        newEdits[uid] = res.message;
-        if (res.warning) newWarnings[uid] = res.warning;
-     });
-     setEditedSuggestions(prev => ({ ...prev, ...newEdits }));
-     setSuggestionWarnings(prev => ({ ...prev, ...newWarnings }));
-  }, [roomState, secretState, pendingDeaths]);
+    if (!roomState || !secretState) return;
+    const simPubState = structuredClone(roomState);
+    pendingDeaths.forEach((uid) => {
+      if (simPubState.players[uid]) simPubState.players[uid].isDead = true;
+    });
 
-  const toggleDeath = useCallback((uid: string) => {
-    setPendingDeaths(prev => 
-       prev.includes(uid) ? prev.filter(id => id !== uid) : [...prev, uid]
-    );
-  }, []);
+    // 오늘 밤 독술사의 중독 대상(pendingPoisoned)을 시뮬레이션 상태에 반영
+    const simSecState = structuredClone(secretState);
+    Object.keys(simSecState.players).forEach((uid) => {
+      simSecState.players[uid].isPoisoned = uid === pendingPoisoned;
+    });
+
+    const suggestions = getNightSuggestions(roomState, simSecState, simPubState);
+    const newEdits: Record<string, string> = {};
+    const newWarnings: Record<string, string> = {};
+    Object.entries(suggestions).forEach(([uid, res]) => {
+      newEdits[uid] = res.message;
+      if (res.warning) newWarnings[uid] = res.warning;
+    });
+    setEditedSuggestions((prev) => ({ ...prev, ...newEdits }));
+    setSuggestionWarnings((prev) => ({ ...prev, ...newWarnings }));
+  }, [roomState, secretState, pendingDeaths, pendingPoisoned]);
+
+  const toggleDeath = useCallback(
+    (uid: string) => {
+      if (!roomState) return;
+      const currentlyDead = pendingDeaths.includes(uid);
+      setManualDeathOverrides((prev) => ({
+        dayNumber: roomState.dayNumber,
+        map: {
+          ...(prev.dayNumber === roomState.dayNumber ? prev.map : {}),
+          [uid]: !currentlyDead,
+        },
+      }));
+    },
+    [roomState, pendingDeaths]
+  );
 
   const finalizeNight = async () => {
     if (!roomState || !secretState || !roomId) return;
@@ -99,22 +126,17 @@ export function STNightDashboard() {
        const targetName1 = action?.targetUid ? roomState.players[action.targetUid]?.name : null;
        const targetName2 = action?.target2Uid ? roomState.players[action.target2Uid]?.name : null;
        
-       let actionText = '';
-       if (targetName1 && targetName2) {
-          actionText = `행동: ${targetName1}, ${targetName2} 선택`;
-       } else if (targetName1) {
-          actionText = `행동: ${targetName1} 선택`;
-       } else {
-          actionText = `행동: 없음`;
-       }
+       const actionText =
+         targetName1 && targetName2
+           ? `행동: ${targetName1}, ${targetName2} 선택`
+           : targetName1
+             ? `행동: ${targetName1} 선택`
+             : `행동: 없음`;
 
        const msg = editedSuggestions[uid]?.trim();
-       let finalText = '';
-       if (msg) {
-          finalText = `${actionText}\n수신 정보: ${msg}`;
-       } else {
-          finalText = `${actionText}\n수신 정보: 없음`;
-       }
+       const finalText = msg
+         ? `${actionText}\n수신 정보: ${msg}`
+         : `${actionText}\n수신 정보: 없음`;
 
        newSecretState.players[uid].messageHistory = [
           ...(newSecretState.players[uid].messageHistory || []),
@@ -131,7 +153,7 @@ export function STNightDashboard() {
        }
     });
 
-    const impEntry = Object.entries(newSecretState.players).find(([_, p]) => p.character === 'imp');
+    const impEntry = Object.entries(newSecretState.players).find(([, p]) => p.character === 'imp');
     if (impEntry) {
        const impUid = impEntry[0];
        const impAction = secretState.nightActions?.[impUid];
@@ -169,7 +191,7 @@ export function STNightDashboard() {
        }
     }
 
-    const updates: Record<string, any> = {};
+    const updates: Record<string, unknown> = {};
     const winResult = checkWinCondition(newPublicState, newSecretState);
     
     // 다음 날 낮을 위한 생존자 카운트 및 사망자 기록
@@ -188,47 +210,41 @@ export function STNightDashboard() {
        nightDeaths
     };
 
+    // 공용 보드용 공개 진행 로그 추가 (밤 사망자 발표 — 역할/원인 등 비공개 정보 제외)
+    let nextPublicLogs = appendPublicLog(newPublicState.publicLogs, {
+      dayNumber: roomState.dayNumber,
+      phase: 'day',
+      type: nightDeaths.length > 0 ? 'death' : 'phase',
+      message:
+        nightDeaths.length > 0
+          ? `${roomState.dayNumber}일차 낮이 밝았습니다. 간밤에 ${nightDeaths.join(', ')}님이 사망했습니다.`
+          : `${roomState.dayNumber}일차 낮이 밝았습니다. 간밤에 아무도 사망하지 않았습니다.`,
+    });
+
     if (winResult) {
        newPublicState.status = 'end';
        newPublicState.winner = winResult.winner;
-       
-       const winningPlayers = Object.values(newPublicState.players).map((p: any) => {
-          const secret = newSecretState.players[p.uid];
-          return {
-             name: p.name,
-             character: secret?.character || null,
-             originalCharacter: secret?.originalCharacter || null,
-             fakeCharacter: secret?.fakeCharacter || null,
-             isRedHerring: secret?.isRedHerring || false,
-             alignment: secret?.alignment || null
-          };
-       }).filter(p => p.alignment === newPublicState.winner);
-       
+       newPublicState.winReason = winResult.reason;
+       nextPublicLogs = appendPublicLog(nextPublicLogs, {
+         dayNumber: roomState.dayNumber,
+         phase: 'end',
+         type: 'victory',
+         message: `게임 종료! ${winResult.winner === 'good' ? '선 진영' : '악 진영'} 승리 (${winResult.reason})`,
+       });
+
+       const { winningPlayers, historyId, historyRecord } = buildEndGamePayload(
+         newPublicState,
+         newSecretState,
+         roomId,
+         winResult
+       );
        newPublicState.winningPlayers = winningPlayers;
-       
-       const newId = `${Date.now()}_${roomId}`;
-       const historyRecord = {
-          id: newId,
-          timestamp: Date.now(),
-          winner: newPublicState.winner,
-          winReason: winResult.reason,
-          evilInfo: newSecretState.evilInfo || null,
-          players: Object.values(newPublicState.players).map((p: any) => ({
-             uid: p.uid,
-             name: p.name,
-             character: newSecretState.players[p.uid]?.character || null,
-             originalCharacter: newSecretState.players[p.uid]?.originalCharacter || null,
-             fakeCharacter: newSecretState.players[p.uid]?.fakeCharacter || null,
-             isRedHerring: newSecretState.players[p.uid]?.isRedHerring || false,
-             messageHistory: newSecretState.players[p.uid]?.messageHistory || []
-          })),
-          dayLogs: newSecretState.dayLogs || {}
-       };
-       updates[`history/${newId}`] = historyRecord;
+       updates[`history/${historyId}`] = historyRecord;
     } else {
        newPublicState.status = 'day';
     }
 
+    newPublicState.publicLogs = nextPublicLogs;
     newSecretState.nightResults = {};
     newSecretState.nightActions = {};
 
@@ -258,7 +274,7 @@ export function STNightDashboard() {
 
   return (
     <div className="w-full space-y-12 animate-fade-in pb-24 px-0 sm:px-0">
-      <TownSquare />
+      <TownSquare secretState={secretState} />
       
       {/* 1. 행동 모니터링 Section */}
       <section className="bg-card p-8 rounded-[2.5rem] border border-border shadow-card relative overflow-hidden">

@@ -1,6 +1,7 @@
 import { useGameStore } from '../../store/gameStore';
 import { usePlayerSecretData, useSecretData } from '../../hooks/useFirebaseSync';
 import { useAuth } from '../../hooks/useAuth';
+import { useTimedEventVisibility } from '../../hooks/useTimedEventVisibility';
 import { Button } from '../ui/button';
 import { TownSquare } from './TownSquare';
 import { PlayerIdentity } from './shared/PlayerIdentity';
@@ -14,9 +15,10 @@ import { cn } from '../../lib/utils/cn';
 
 export function DayPhase({ isST }: { isST: boolean }) {
   const { user } = useAuth();
-  const { roomId, roomState } = useGameStore();
-  const { playerSecret } = usePlayerSecretData(roomId, user?.uid || null);
-  const { secretState } = useSecretData(roomId, isST);
+  const { roomId, roomState, showSpyIntel } = useGameStore();
+  const { playerSecret } = usePlayerSecretData(roomId, isST ? null : user?.uid || null);
+  const canViewSecret = isST || (playerSecret?.character === 'spy' && showSpyIntel);
+  const { secretState } = useSecretData(roomId, canViewSecret);
 
   const {
     handleResolveSlayer,
@@ -29,30 +31,40 @@ export function DayPhase({ isST }: { isST: boolean }) {
     yesCount
   } = useVotingLogic(roomId, roomState, secretState, user, isST, playerSecret);
 
+  const events = roomState?.events || {};
+  const lastEventId = Object.keys(events).sort().pop() || null;
+  const lastEvent = lastEventId ? events[lastEventId] : null;
+  const isSlayerEvent = lastEvent?.type === 'slayer_shot';
+  const showSlayerOverlay = useTimedEventVisibility(
+    isSlayerEvent ? lastEventId : null,
+    isSlayerEvent ? lastEvent.timestamp : null,
+    60000
+  );
+
   if (!roomState || !user || !roomId) return null;
 
-  const events = roomState?.events || {};
-  const lastEventId = Object.keys(events).sort().pop();
-  const lastEvent = lastEventId ? events[lastEventId] : null;
-
   const myRole = playerSecret?.fakeCharacter || playerSecret?.character;
-  const players = Object.values(roomState.players).sort((a: any, b: any) => a.seatIndex - b.seatIndex);
+  const players = Object.values(roomState.players).sort((a, b) => a.seatIndex - b.seatIndex);
   const isVoting = roomState.status === 'voting';
   const currentNominationKey = roomState.nominations ? Object.keys(roomState.nominations)[0] : null;
   const currentNomination = currentNominationKey && roomState.nominations ? roomState.nominations[currentNominationKey] : null;
 
   const voters = currentNomination?.voters || {};
 
-  const butlerEntry = isST && secretState?.players ? Object.entries(secretState.players).find(([_, p]: any) => (p.fakeCharacter || p.character) === 'butler') : null;
+  const butlerEntry = isST && secretState?.players
+    ? Object.entries(secretState.players).find(([, p]) => (p.fakeCharacter || p.character) === 'butler')
+    : null;
   const butlerUid = butlerEntry?.[0];
-  const butlerSecret = butlerEntry?.[1] as any;
+  const butlerSecret = butlerEntry?.[1];
   const butlerPlayer = butlerUid ? roomState.players[butlerUid] : null;
   const butlerVoted = butlerUid ? voters[butlerUid] === true : false;
   const masterUid = butlerSecret?.butlerMasterUid;
   const masterVoted = masterUid ? voters[masterUid] === true : false;
   const isButlerVotingIllegally = butlerVoted && !masterVoted && butlerPlayer && !butlerPlayer.isDead;
 
-  const hasPendingSlayerShot = Object.values(events).some((e: any) => e.type === 'slayer_shot' && e.actorUid === user.uid && e.status === 'pending');
+  const hasPendingSlayerShot = Object.values(events).some(
+    (e) => e.type === 'slayer_shot' && e.actorUid === user.uid && e.status === 'pending'
+  );
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 w-full max-w-7xl mx-auto animate-fade-in pb-20 px-0 sm:px-4">
@@ -68,7 +80,7 @@ export function DayPhase({ isST }: { isST: boolean }) {
           />
         )}
 
-        <TownSquare />
+        <TownSquare secretState={secretState} playerSecret={playerSecret} />
 
         {/* Slayer Shot */}
         {!isST && (myRole === 'slayer' || playerSecret?.alignment === 'evil') && !roomState.players[user.uid]?.isDead && !playerSecret?.isUsed && !hasPendingSlayerShot && (
@@ -76,7 +88,7 @@ export function DayPhase({ isST }: { isST: boolean }) {
               <div className="absolute top-0 left-0 w-full h-1 bg-rose-500/20 animate-pulse"></div>
               <p className="text-sm text-rose-500 font-black uppercase tracking-[0.4em] mb-2">Execute Slayer's Shot</p>
               <div className="grid grid-cols-1 gap-2">
-                 {players.filter((p: any) => !p.isDead && p.uid !== user.uid).map((p: any) => (
+                 {players.filter((p) => !p.isDead && p.uid !== user.uid).map((p) => (
                    <Button key={p.uid} onClick={() => handleSlayerShot(p.uid)} variant="destructive" className="w-full font-black uppercase tracking-widest h-14 text-base shadow-card border-transparent">KILL {p.name}</Button>
                  ))}
               </div>
@@ -84,7 +96,7 @@ export function DayPhase({ isST }: { isST: boolean }) {
         )}
       </div>
 
-      {lastEvent && lastEvent.type === 'slayer_shot' && (Date.now() - lastEvent.timestamp < 60000) && (
+      {lastEvent && showSlayerOverlay && (
         <div className="fixed inset-0 z-[300] bg-background backdrop-blur-sm flex items-center justify-center p-4 animate-fade-in">
            <div className="bg-rose-950/90 border border-rose-500 text-white p-6 sm:p-8 rounded-[2.5rem] shadow-[0_0_50px_rgba(225,29,72,0.3)] text-center space-y-6 w-full max-w-sm">
              <div>

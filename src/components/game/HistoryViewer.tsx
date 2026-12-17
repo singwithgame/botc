@@ -83,7 +83,10 @@ export function HistoryViewer({ onClose }: { onClose: () => void }) {
     }
   };
 
-  const getFormattedRole = (p: any, evilInfo?: any) => {
+  const getFormattedRole = (
+    p: GameHistory['players'][number],
+    evilInfo?: GameHistory['evilInfo']
+  ) => {
      let orig = p.originalCharacter;
      if (!orig && evilInfo) {
         if (p.uid === evilInfo.demonUid) orig = 'imp';
@@ -235,7 +238,7 @@ export function HistoryViewer({ onClose }: { onClose: () => void }) {
       await navigator.clipboard.writeText(text);
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
-    } catch (err) {
+    } catch {
       alert("클립보드 복사에 실패했습니다.");
     }
   };

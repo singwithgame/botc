@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useGameStore } from '../../store/gameStore';
-import { useGameData, useSecretData } from '../../hooks/useFirebaseSync';
+import { updatePublicRoom } from '../../hooks/useFirebaseSync';
 import { database } from '../../lib/firebase';
 import { ref, set } from 'firebase/database';
 import { useAuth } from '../../hooks/useAuth';
@@ -8,6 +8,7 @@ import { Button } from '../ui/button';
 
 import { GrimoireSetup } from './GrimoireSetup';
 import { HistoryViewer } from './HistoryViewer';
+import { PublicBoardLauncher } from './shared/PublicBoardLauncher';
 
 export function STLobby() {
   const { user } = useAuth();
@@ -16,8 +17,6 @@ export function STLobby() {
   const [showHistory, setShowHistory] = useState(false);
 
   const { roomState } = useGameStore();
-  const { updatePublicState } = useGameData(roomId);
-  useSecretData(roomId, true); // true because ST
 
   if (showHistory) {
      return <HistoryViewer onClose={() => setShowHistory(false)} />;
@@ -61,7 +60,7 @@ export function STLobby() {
   const handleStartGame = async () => {
     if (!roomId) return;
     // Transition to setup phase
-    await updatePublicState({ status: 'setup' });
+    await updatePublicRoom(roomId, { status: 'setup' });
   };
 
   if (!roomId) {
@@ -101,6 +100,9 @@ export function STLobby() {
         <p className="text-sm text-muted-foreground mb-2 relative z-10">참여 코드</p>
         <h1 className="text-4xl sm:text-4xl font-mono tracking-widest text-primary font-bold relative z-10 drop-shadow-[0_0_8px_rgba(14,165,233,0.3)]">{roomId}</h1>
       </div>
+
+      {/* 어드민(ST) 대기실에서 한 번의 클릭으로 공용 보드를 새 창으로 실행 */}
+      <PublicBoardLauncher roomId={roomId} variant="card" />
 
       <div className="bg-card rounded-xl p-4 border border-border backdrop-blur">
         <div className="flex justify-between items-center mb-4 border-b border-border pb-2">

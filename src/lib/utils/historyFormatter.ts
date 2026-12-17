@@ -7,7 +7,10 @@ const NIGHT_ORDER = [
   'undertaker', 'empath', 'fortune_teller', 'butler', 'spy'
 ];
 
-export const getFormattedRole = (p: any, evilInfo?: any) => {
+export const getFormattedRole = (
+  p: GameHistory['players'][number],
+  evilInfo?: GameHistory['evilInfo']
+) => {
   let orig = p.originalCharacter;
   if (!orig && evilInfo) {
     if (p.uid === evilInfo.demonUid) orig = 'imp';
@@ -30,7 +33,7 @@ export const formatNightMessage = (msg: string) => {
   return lines.filter(l => !l.endsWith('없음')).join('\n  ');
 };
 
-export const getSortedNightPlayers = (players: any[], nightIdx: number) => {
+export const getSortedNightPlayers = (players: GameHistory['players'], nightIdx: number) => {
   return [...players]
     .filter(p => {
       const msg = p.messageHistory?.[nightIdx];
