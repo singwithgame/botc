@@ -6,25 +6,35 @@ import { useAuth } from '../../hooks/useAuth';
 import { Button } from '../ui/button';
 import { PublicBoardLauncher } from './shared/PublicBoardLauncher';
 
-export function PlayerLobby() {
+interface PlayerLobbyProps {
+  /** 초대 링크(#/play/방코드)로 접속했을 때 미리 채워질 방 코드 */
+  initialRoomCode?: string | null;
+  /** 방 입장 성공 시 URL 해시를 #/play/방코드로 맞추기 위한 콜백 */
+  onJoinedRoom?: (roomCode: string) => void;
+}
+
+export function PlayerLobby({ initialRoomCode, onJoinedRoom }: PlayerLobbyProps = {}) {
   const { user } = useAuth();
   const { roomId, setRoomId, setRole, roomState } = useGameStore();
 
-  const [inputCode, setInputCode] = useState('');
+  const normalizedInitialCode = initialRoomCode?.trim() ?? '';
+  const [inputCode, setInputCode] = useState(normalizedInitialCode);
   const [inputName, setInputName] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
   const handleJoin = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!user || !inputCode || !inputName) return;
+    const cleanCode = inputCode.trim();
+    const cleanName = inputName.trim();
+    if (!user || !cleanCode || !cleanName) return;
     
     setLoading(true);
     setError('');
 
     try {
       // Check if room exists
-      const roomRef = ref(database, `public/rooms/${inputCode}`);
+      const roomRef = ref(database, `public/rooms/${cleanCode}`);
       const snapshot = await get(roomRef);
       
       if (!snapshot.exists()) {
@@ -43,22 +53,23 @@ export function PlayerLobby() {
 
       // 최초 입장 시에만 초기 공개 상태 생성, 재입장 시에는 닉네임만 안전하게 갱신
       if (isAlreadyInRoom) {
-        await update(ref(database, `public/rooms/${inputCode}/players/${user.uid}`), {
-          name: inputName,
+        await update(ref(database, `public/rooms/${cleanCode}/players/${user.uid}`), {
+          name: cleanName,
         });
       } else {
-        await update(ref(database, `public/rooms/${inputCode}/players/${user.uid}`), {
+        await update(ref(database, `public/rooms/${cleanCode}/players/${user.uid}`), {
           uid: user.uid,
-          name: inputName,
+          name: cleanName,
           isDead: false,
           hasGhostVote: false,
           seatIndex: -1,
         });
       }
 
-      // KEY FIX: Set role first then roomId to trigger correct rendering in App.tsx
+      // 입장 완료 시 주소 해시(#/play/방코드)와 역할·방 코드를 함께 반영
+      onJoinedRoom?.(cleanCode);
       setRole('player');
-      setRoomId(inputCode);
+      setRoomId(cleanCode);
     } catch (err: unknown) {
       console.error(err);
       setError('방 입장에 실패했습니다.');
@@ -80,9 +91,14 @@ export function PlayerLobby() {
             onChange={(e) => setInputCode(e.target.value.trim())}
             className="w-full bg-background border border-border text-foreground rounded-lg p-3 outline-none focus:border-sky-400 transition-colors tracking-widest text-center text-lg"
             placeholder="6자리 숫자"
-            maxLength={6}
+            maxLength={Math.max(6, normalizedInitialCode.length)}
             required
           />
+          {normalizedInitialCode && inputCode === normalizedInitialCode && (
+            <p className="text-xs text-primary mt-1.5 text-center">
+              초대 링크로 방 코드가 자동 입력되었습니다. 닉네임만 입력해 입장하세요.
+            </p>
+          )}
         </div>
 
         <div>
@@ -91,6 +107,7 @@ export function PlayerLobby() {
             type="text"
             value={inputName}
             onChange={(e) => setInputName(e.target.value)}
+            autoFocus={Boolean(normalizedInitialCode)}
             className="w-full bg-background border border-border text-foreground rounded-lg p-3 outline-none focus:border-sky-400 transition-colors"
             placeholder="당신의 이름"
             maxLength={10}
@@ -102,7 +119,7 @@ export function PlayerLobby() {
 
         <Button
           type="submit"
-          disabled={loading || !user || !inputCode || !inputName}
+          disabled={loading || !user || !inputCode.trim() || !inputName.trim()}
           isLoading={loading}
           variant="default"
           size="lg"

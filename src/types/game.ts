@@ -50,6 +50,7 @@ export interface PublicLogEntry {
 export interface PublicRoomState {
   stUid?: string;
   status: GamePhase;
+  createdAt?: number; // 방 생성 시각(ms) — 7일 TTL 자동 청소 기준
   winner?: 'good' | 'evil';
   winReason?: string;
   winningPlayers?: { name: string, character: RoleType | null, originalCharacter?: RoleType | null, fakeCharacter?: RoleType | null, isRedHerring?: boolean }[];

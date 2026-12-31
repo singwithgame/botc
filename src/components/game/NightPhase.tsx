@@ -10,6 +10,7 @@ import { cn } from '../../lib/utils/cn';
 import { TownSquare } from './TownSquare';
 import { PlayerIdentity } from './shared/PlayerIdentity';
 import { PlayerRecords } from './shared/PlayerRecords';
+import { createDummyMathProblem, isDummyMathAnswerCorrect } from '../../lib/nightDummy';
 
 export function NightPhase({ isST }: { isST: boolean }) {
   const { user } = useAuth();
@@ -20,6 +21,9 @@ export function NightPhase({ isST }: { isST: boolean }) {
   const [targetUid, setTargetUid] = useState<string | null>(null);
   const [target2Uid, setTarget2Uid] = useState<string | null>(null);
   const [isConfirmed, setIsConfirmed] = useState(false);
+  // 비능력자 위장용 로컬 두 자리 덧셈 문제 상태 (화면 터치 횟수 메타 유출 방지)
+  const [dummyProblem] = useState(() => createDummyMathProblem());
+  const [dummyAnswer, setDummyAnswer] = useState('');
 
   if (!roomState || !user || !roomId) return null;
 
@@ -46,6 +50,15 @@ export function NightPhase({ isST }: { isST: boolean }) {
   const needsTarget = !isDead && (['poisoner'].includes(myRole || '') || (myRole === 'ravenkeeper' && !isNight1) || (myRole === 'imp' && !isNight1) || (myRole === 'monk' && !isNight1));
   const needsTwoTargets = !isDead && ['fortune_teller'].includes(myRole || '');
   const isButler = !isDead && myRole === 'butler';
+  const needsDummyAction = !needsTarget && !needsTwoTargets && !isButler;
+  const isDummySolved = isDummyMathAnswerCorrect(dummyProblem, dummyAnswer);
+  const expectedDummyLength = String(dummyProblem.x + dummyProblem.y).length;
+  const showDummyMismatch = dummyAnswer.length >= expectedDummyLength && !isDummySolved;
+  const isConfirmDisabled =
+    (needsTarget && !targetUid) ||
+    (needsTwoTargets && (!targetUid || !target2Uid)) ||
+    (isButler && !targetUid) ||
+    (needsDummyAction && !isDummySolved);
 
   const evilNames = playerSecret?.evilTeamInfo ? [playerSecret.evilTeamInfo.demonName, ...playerSecret.evilTeamInfo.minionNames] : [];
 
@@ -68,14 +81,13 @@ export function NightPhase({ isST }: { isST: boolean }) {
   return (
     <div className="flex flex-col gap-6 w-full max-w-lg animate-fade-in pb-20 px-0 sm:px-0">
 
-      {/* 1. 비밀 정보관 (Player Identity) */}
+      {/* 1. 비밀 정보관 (Player Identity — 엿보기 방지 기본 숨김 + hold 모드) */}
       {!isST && (
         <PlayerIdentity
           character={playerSecret?.character || null}
           fakeCharacter={playerSecret?.fakeCharacter}
           alignment={playerSecret?.alignment || null}
           evilTeamInfo={playerSecret?.evilTeamInfo}
-          defaultOpen={true}
           playerName={myPlayer?.name}
         />
       )}
@@ -132,8 +144,56 @@ export function NightPhase({ isST }: { isST: boolean }) {
                     </div>
                  </div>
               ) : (
-                 <div className="py-8 sm:py-10 px-4 bg-background rounded-[2rem] sm:rounded-[2.5rem] border border-border shadow-inner">
-                    <p className="text-muted-foreground text-sm sm:text-xs font-bold leading-relaxed uppercase tracking-widest italic break-keep-all">당신은 밤에 깨지 않는 역할이거나,<br/>오늘 밤 특별한 행동이 필요하지 않습니다.</p>
+                 <div className="py-6 sm:py-8 px-5 bg-background rounded-[2rem] sm:rounded-[2.5rem] border border-border shadow-inner space-y-5">
+                    <div className="space-y-1.5">
+                       <p className="text-foreground text-sm font-bold leading-relaxed break-keep-all">
+                          오늘 밤은 별도의 능력 선택이 필요하지 않습니다.
+                       </p>
+                       <p className="text-muted-foreground text-xs leading-relaxed break-keep-all">
+                          주변에서 화면 터치로 정체를 추측하지 못하도록 위장 계산을 완료해 주세요.
+                       </p>
+                    </div>
+
+                    <div className="flex items-center justify-center gap-3">
+                       <span className="px-4 py-3 rounded-2xl bg-card border border-border text-lg sm:text-xl font-black font-mono text-foreground tracking-wider">
+                          {dummyProblem.x} + {dummyProblem.y} =
+                       </span>
+                       <input
+                         type="text"
+                         inputMode="numeric"
+                         pattern="[0-9]*"
+                         maxLength={3}
+                         autoComplete="off"
+                         aria-label="위장 덧셈 문제 정답"
+                         placeholder="정답"
+                         value={dummyAnswer}
+                         onChange={(e) => setDummyAnswer(e.target.value.replace(/[^0-9]/g, ''))}
+                         onKeyDown={(e) => {
+                           if (e.key === 'Enter' && isDummySolved) {
+                             e.preventDefault();
+                             void handleConfirmAction();
+                           }
+                         }}
+                         className="w-24 py-3 px-3 rounded-2xl bg-card border border-border text-center text-lg sm:text-xl font-black font-mono text-foreground outline-none focus:border-primary focus:ring-2 focus:ring-primary/30 transition-all"
+                       />
+                    </div>
+
+                    <p
+                      className={cn(
+                        'text-xs font-bold min-h-4 transition-colors',
+                        isDummySolved
+                          ? 'text-primary'
+                          : showDummyMismatch
+                            ? 'text-rose-400'
+                            : 'text-muted-foreground'
+                      )}
+                    >
+                      {isDummySolved
+                        ? '위장 확인 완료 · 아래 확정 버튼을 눌러주세요.'
+                        : showDummyMismatch
+                          ? '정답이 일치하지 않습니다. 다시 계산해 주세요.'
+                          : '정답을 입력하면 확정 버튼이 활성화됩니다.'}
+                    </p>
                  </div>
               )}
               
@@ -142,7 +202,7 @@ export function NightPhase({ isST }: { isST: boolean }) {
                  variant="default" 
                  size="lg" 
                  className="w-full h-14 sm:h-16 text-base sm:text-lg font-black uppercase tracking-widest shadow-card border-transparent"
-                 disabled={(needsTarget && !targetUid) || (needsTwoTargets && (!targetUid || !target2Uid)) || (isButler && !targetUid)}
+                 disabled={isConfirmDisabled}
               >
                  밤 행동 확정 (Confirm)
               </Button>
@@ -150,11 +210,11 @@ export function NightPhase({ isST }: { isST: boolean }) {
         )}
       </div>
 
-      {/* 4. 기록 (Player Records) */}
+      {/* 4. 기록 (Player Records — 엿보기 방지 기본 접힘) */}
       {!isST && (
         <PlayerRecords 
           messageHistory={playerSecret?.messageHistory}
-          defaultOpen={true}
+          defaultOpen={false}
         />
       )}
     </div>

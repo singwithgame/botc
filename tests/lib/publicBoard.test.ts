@@ -1,5 +1,11 @@
-import { describe, it, expect } from 'vitest';
-import { parseBoardRoomIdFromHash } from '../../src/lib/boardUrl';
+import { describe, it, expect, vi, afterEach } from 'vitest';
+import {
+  parseBoardRoomIdFromHash,
+  parsePlayRoomIdFromHash,
+  getPlayRoomHash,
+  getPlayerInviteUrl,
+  syncPlayRoomHash,
+} from '../../src/lib/boardUrl';
 import { appendPublicLog } from '../../src/lib/publicLog';
 
 describe('공용 보드 URL 해시 파싱', () => {
@@ -15,6 +21,62 @@ describe('공용 보드 URL 해시 파싱', () => {
     expect(parseBoardRoomIdFromHash('#/board/')).toBeNull();
     expect(parseBoardRoomIdFromHash('#/board/123456/extra')).toBeNull();
     expect(parseBoardRoomIdFromHash('#/room/123456')).toBeNull();
+    expect(parseBoardRoomIdFromHash('#/play/123456')).toBeNull();
+  });
+});
+
+describe('플레이어 초대 URL(#/play/방코드) 유틸리티', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('#/play/방코드 형식에서 방 코드를 정상 추출한다', () => {
+    expect(parsePlayRoomIdFromHash('#/play/123456')).toBe('123456');
+    expect(parsePlayRoomIdFromHash('#/play/123456/')).toBe('123456');
+    expect(parsePlayRoomIdFromHash('#/play/ROOM_01')).toBe('ROOM_01');
+  });
+
+  it('유효하지 않은 플레이어 해시는 null을 반환한다', () => {
+    expect(parsePlayRoomIdFromHash('')).toBeNull();
+    expect(parsePlayRoomIdFromHash('#/')).toBeNull();
+    expect(parsePlayRoomIdFromHash('#/play/')).toBeNull();
+    expect(parsePlayRoomIdFromHash('#/play/123456/extra')).toBeNull();
+    expect(parsePlayRoomIdFromHash('#/board/123456')).toBeNull();
+  });
+
+  it('플레이어 초대 해시와 전체 URL을 정확히 생성한다', () => {
+    expect(getPlayRoomHash(' 123456 ')).toBe('#/play/123456');
+    expect(getPlayRoomHash('   ')).toBe('');
+    expect(getPlayerInviteUrl('123456', 'https://example.com/botc/')).toBe(
+      'https://example.com/botc/#/play/123456'
+    );
+  });
+
+  it('syncPlayRoomHash가 브라우저 해시를 #/play/방코드로 동기화하고 초기화 시 비운다', () => {
+    const replaceState = vi.fn();
+    const mockWindow = {
+      location: {
+        pathname: '/botc/',
+        search: '',
+        hash: '',
+      },
+      history: { replaceState },
+    };
+    vi.stubGlobal('window', mockWindow);
+
+    expect(syncPlayRoomHash('123456')).toBe('#/play/123456');
+    expect(replaceState).toHaveBeenCalledWith(null, '', '/botc/#/play/123456');
+
+    mockWindow.location.hash = '#/play/123456';
+    replaceState.mockClear();
+
+    // 이미 동일한 해시면 불필요한 replaceState 호출 생략
+    expect(syncPlayRoomHash('123456')).toBe('#/play/123456');
+    expect(replaceState).not.toHaveBeenCalled();
+
+    // 세션 초기화 시 해시 제거
+    expect(syncPlayRoomHash(null)).toBe('');
+    expect(replaceState).toHaveBeenCalledWith(null, '', '/botc/');
   });
 });
 

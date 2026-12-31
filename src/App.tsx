@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState, useEffect } from 'react'
+import { lazy, Suspense, useState, useEffect, useCallback } from 'react'
 import { useAuth } from './hooks/useAuth'
 import { STLobby } from './components/game/STLobby'
 import { PlayerLobby } from './components/game/PlayerLobby'
@@ -7,7 +7,12 @@ import { useGameStore } from './store/gameStore'
 import { useGameData } from './hooks/useFirebaseSync'
 import { ref, get, onValue, update } from 'firebase/database'
 import { database } from './lib/firebase'
-import { parseBoardRoomIdFromHash } from './lib/boardUrl'
+import {
+  parseBoardRoomIdFromHash,
+  parsePlayRoomIdFromHash,
+  syncPlayRoomHash,
+} from './lib/boardUrl'
+import { cleanupExpiredRooms } from './lib/roomCleanup'
 
 // Lazy load large components
 const DayPhase = lazy(() => import('./components/game/DayPhase').then(m => ({ default: m.DayPhase })));
@@ -43,11 +48,21 @@ function PublicBoardRoute({ roomId }: { roomId: string }) {
   );
 }
 
-function MainGameApp() {
+interface MainGameAppProps {
+  inviteRoomId: string | null;
+  onSyncPlayHash: (roomId: string | null) => void;
+}
+
+function MainGameApp({ inviteRoomId, onSyncPlayHash }: MainGameAppProps) {
   const { user, loading, error: authError } = useAuth()
   const { roomId, roomState, role, setRole, setRoomId, setRoomState } = useGameStore()
 
-  const { error: syncError, resetRoom } = useGameData(roomId)
+  // 기존 플레이어 세션과 다른 방 초대 링크(#/play/방코드)로 접속한 경우 새 방 입장 화면으로 전환
+  const isSwitchingInvitedRoom = Boolean(
+    inviteRoomId && role === 'player' && roomId && roomId !== inviteRoomId
+  );
+
+  const { error: syncError, resetRoom } = useGameData(isSwitchingInvitedRoom ? null : roomId)
   const [isAuthenticating, setIsAuthenticating] = useState(false);
   const [stPassword, setStPassword] = useState('');
   const [showSTLogin, setShowSTLogin] = useState(false);
@@ -62,12 +77,36 @@ function MainGameApp() {
     return () => unsubscribe();
   }, []);
 
+  // 인증 완료 후 로비 진입 시 12시간 스로틀로 7일 경과 방을 자동 정리
+  useEffect(() => {
+    if (!user || roomId) return;
+    void cleanupExpiredRooms();
+  }, [user, roomId]);
+
+  // 다른 방의 초대 링크로 접속한 플레이어는 이전 방 로컬 세션을 정리해 즉시 합류 가능하게 함
+  useEffect(() => {
+    if (isSwitchingInvitedRoom) {
+      setRole(null);
+      setRoomId(null);
+      setRoomState(null);
+    }
+  }, [isSwitchingInvitedRoom, setRole, setRoomId, setRoomState]);
+
+  // 방에 입장·생성·재접속한 상태라면 주소 해시를 #/play/방코드로 유지
+  useEffect(() => {
+    if (!roomId || !role || isSwitchingInvitedRoom) return;
+    if (inviteRoomId !== roomId) {
+      onSyncPlayHash(roomId);
+    }
+  }, [roomId, role, inviteRoomId, isSwitchingInvitedRoom, onSyncPlayHash]);
+
   const resetSession = () => {
     setRole(null);
     setRoomId(null);
     setRoomState(null);
     setShowSTLogin(false);
     setStPassword('');
+    onSyncPlayHash(null);
   };
 
   const handleGlobalReset = async () => {
@@ -183,7 +222,11 @@ function MainGameApp() {
             {user && !role && !roomId && (
               <div className="flex flex-col items-center gap-8 mt-2 w-full animate-fade-in">
                 <div className="space-y-4 w-full flex flex-col items-center">
-                  <PlayerLobby />
+                  <PlayerLobby
+                    key={inviteRoomId ?? 'manual'}
+                    initialRoomCode={inviteRoomId}
+                    onJoinedRoom={onSyncPlayHash}
+                  />
                 </div>
 
                 <div className="pt-6 border-t border-border w-full">
@@ -315,24 +358,30 @@ function MainGameApp() {
 }
 
 function App() {
-  const [boardRoomId, setBoardRoomId] = useState<string | null>(() =>
-    parseBoardRoomIdFromHash(window.location.hash)
-  );
+  const [hash, setHash] = useState<string>(() => window.location.hash);
 
-  // URL 해시(#/board/방코드) 변경을 실시간으로 감지합니다.
+  // URL 해시(#/board/방코드, #/play/방코드) 변경을 실시간으로 감지합니다.
   useEffect(() => {
     const syncHash = () => {
-      setBoardRoomId(parseBoardRoomIdFromHash(window.location.hash));
+      setHash(window.location.hash);
     };
     window.addEventListener('hashchange', syncHash);
     return () => window.removeEventListener('hashchange', syncHash);
   }, []);
 
+  const handleSyncPlayHash = useCallback((targetRoomId: string | null) => {
+    const nextHash = syncPlayRoomHash(targetRoomId);
+    setHash(nextHash);
+  }, []);
+
+  const boardRoomId = parseBoardRoomIdFromHash(hash);
+  const playRoomId = parsePlayRoomIdFromHash(hash);
+
   if (boardRoomId) {
     return <PublicBoardRoute roomId={boardRoomId} />;
   }
 
-  return <MainGameApp />;
+  return <MainGameApp inviteRoomId={playRoomId} onSyncPlayHash={handleSyncPlayHash} />;
 }
 
 export default App
