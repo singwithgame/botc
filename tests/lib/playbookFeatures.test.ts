@@ -1,6 +1,13 @@
 import { describe, it, expect, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+
+// CI 테스트 환경에는 VITE_FIREBASE_* 환경변수가 없으므로 Firebase 초기화를 목 처리
+vi.mock('../../src/lib/firebase', () => ({
+  auth: {},
+  database: {},
+}));
+
 import { createDummyMathProblem, isDummyMathAnswerCorrect } from '../../src/lib/nightDummy';
 import {
   ROOM_CLEANUP_INTERVAL_MS,
